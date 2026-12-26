@@ -24,7 +24,7 @@ class PDFReader(Protocol):
 
 
 # FastAPI sync routes can run concurrently. Serialize access to MuPDF.
-_reader_lock = Lock()
+reader_lock = Lock()
 
 
 class PyMuPDFReader:
@@ -37,7 +37,7 @@ class PyMuPDFReader:
                 raise InvalidPDF("PDF is incomplete or damaged.")
 
         try:
-            with _reader_lock, pymupdf.open(path) as doc:
+            with reader_lock, pymupdf.open(path) as doc:
                 if not doc.is_pdf or doc.needs_pass:
                     raise InvalidPDF("Please use a PDF that opens without a password.")
                 if doc.is_repaired or doc.page_count < 1:

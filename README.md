@@ -1,6 +1,6 @@
-# MedShelf · Phase 1
+# MedShelf · Phase 2
 
-Local study library for Windows and Python 3.12. Antigravity owns the frontend. The backend currently manages PDFs only. No patient data, OCR, search or AI calls are needed.
+Local study library for Windows and Python 3.12. Antigravity owns the frontend. The backend manages PDFs, extracts native and scanned pages in the background and provides a local keyword search API. Run one server process per library. English OCR uses the installed Tesseract executable under Program Files.
 
 ## Run locally
 

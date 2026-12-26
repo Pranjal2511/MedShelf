@@ -48,7 +48,7 @@ The SRS specifies validation but leaves numeric limits open. This build uses 100
 
 Windows blocked both a Git directory and a Git link under OneDrive. Local Git metadata is in `%LOCALAPPDATA%\MedShelf-Dev\med.git` with this project as its working tree. Use the [README Git commands](README.md#local-git-on-this-windows-machine) to access the local `phase-1` tag. No remote or push is involved.
 
-**Phase 2 is on hold pending explicit approval.**
+Phase 1 closed pending approval at that time.
 
 ## D drive checkout
 
@@ -56,3 +56,11 @@ D:\MedShelf has a standard local Git checkout and stores library files in its ig
 
 Integrated the existing Phase 1 frontend with the local FastAPI server.
 Full suite passed (36 tests). Headless Chrome loaded the root page, all nine CSS/JS assets and /api/books with HTTP 200 and rendered a synthetic catalog entry. The optional browser favicon request returned 404.
+
+## Phase 2 - FR-3 and FR-4
+
+Approved and implemented on `phase-2-ingestion`. Before changes, 36/36 Phase 1 tests passed. Prior live acceptance records covered large, duplicate and damaged files, persistence and browser integration. Tesseract reported English and orientation data installed.
+
+FR-3 passed native, mixed and image-only extraction with actual English Tesseract on synthetic rotated and mildly blurred scans. FR-4 passed status, selective and batch retry, migration from a legacy catalog, and abrupt process termination during page two. Completed pages survived restart. The UI and deletion remained responsive during processing. Deletion removed stored text and pending pages.
+
+Live Uvicorn checks interrupted a multipart upload before completion, restarted with zero books and zero managed files, then uploaded a blurry rotated scan. Its keyword was found on page 1 at 100% completion. Final suite passed 40/40 with zero skips. All test libraries were temporary. Accuracy on severely damaged scans and performance over the full medical collection remain unmeasured.

@@ -167,8 +167,9 @@ def test_foreign_browser_origin_cannot_add_books(client, tmp_path, make_pdf):
     assert local.status_code == 201
 
 
-def test_openapi_only_exposes_library(client):
+def test_openapi_exposes_approved_library_and_ingestion(client):
     paths = client.get("/openapi.json").json()["paths"]
-    assert set(paths) == {BOOKS, BOOKS + "/{book_id}"}
+    assert set(paths) == {BOOKS, BOOKS + "/{book_id}", BOOKS + "/{book_id}/processing",
+                          BOOKS + "/{book_id}/retry", "/api/search"}
     assert set(paths[BOOKS]) == {"get", "post", "delete"}
     assert "application/pdf" in paths[BOOKS + "/{book_id}"]["get"]["responses"]["200"]["content"]

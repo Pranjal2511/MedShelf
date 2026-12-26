@@ -11,6 +11,15 @@
 - [x] Run all tests and the manual checks on SRS page 6. [Record defects and evidence](PROGRESS.md).
 - [x] Tag the passing revision locally as `phase-1`.
 
-Frontend implementation is assigned to Antigravity. Phase 2 has not started and requires Pranjal's explicit approval.
+Frontend implementation is assigned to Antigravity. Pranjal approved Phase 2.
 
 - [x] Serve the existing Phase 1 frontend from FastAPI.
+
+## Phase 2 - Ingestion
+
+- [x] Verify Phase 1 acceptance records and rerun all 36 existing tests.
+- [x] FR-3. Extract native text, OCR scanned pages and store one-based page numbers with their books.
+- [x] FR-4. Process in the background, show progress, list failed pages and retry them.
+- [x] Backfill existing books, queue new uploads, resume after restart and cascade deletions.
+- [x] Implement basic keyword search, document endpoints and verify a scanned book through live HTTP.
+- [x] Verify blurry and rotated input, damaged input, interrupted upload and process restart.

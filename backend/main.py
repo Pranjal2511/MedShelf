@@ -11,6 +11,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from backend.api.ingestion import ingestion_routes
+from backend.ingestion.worker import IngestionWorker
+from backend.storage.pages import PageStore
 from backend.api.books import book_routes
 from backend.ingestion.pdf import PDFReader, PyMuPDFReader
 from backend.library import MAX_FILE_BYTES
@@ -33,10 +36,17 @@ def create_app(
 ) -> FastAPI:
     store = BookStore(root or data_directory(), reader or PyMuPDFReader(), max_file_bytes)
 
+    pages = PageStore(store)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         store.initialize()
-        yield
+        worker = IngestionWorker(pages)
+        worker.start()
+        try:
+            yield
+        finally:
+            worker.close()
 
     app = FastAPI(
         title="MedShelf",
@@ -62,6 +72,7 @@ def create_app(
         return JSONResponse({"detail": "Library storage is unavailable."}, status_code=503)
 
     app.include_router(book_routes(store), responses={503: {"description": "Storage unavailable"}})
+    app.include_router(ingestion_routes(pages))
     frontend = Path(__file__).resolve().parents[1] / "frontend"
 
     @app.get("/", include_in_schema=False)

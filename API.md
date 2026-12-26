@@ -2,6 +2,20 @@
 
 Base URL is `http://127.0.0.1:8000`. [Interactive docs](http://127.0.0.1:8000/docs) and [OpenAPI](http://127.0.0.1:8000/openapi.json) are available while the server is running.
 
+## Phase 2 ingestion
+
+Start the local server to process existing and new books. Upload returns 201 once the book and its pending pages are committed. Poll processing status during extraction. Page numbers start at 1.
+
+| Method | Endpoint | Result |
+| --- | --- | --- |
+| GET | `/api/books/{book_id}/processing` | 200 with `status`, `percentage`, `total_pages`, `completed_pages` and `failed_pages` (objects containing `number` and `error`). |
+| POST | `/api/books/{book_id}/retry` | 202 with `queued_pages`. Omit parameters to retry all failed pages, or pass `?page_number=2`. Zero means no matching failed page. |
+| GET | `/api/search?q=lighthouse&limit=25&offset=0` | 200 with a list of `book_id`, `book_name`, `page_number` and `snippet` for each matching completed page. No matches gives an empty list. |
+
+Status progresses from `queued` to `processing`, then `completed` or `completed_with_errors`. Percentage counts attempted pages, including failures. Retrying can reduce it. Completed pages are searchable during processing. Search uses a literal, case-insensitive substring, 1-200 query characters, a limit of 1-100 and a nonnegative offset. Unknown book IDs return 404 and invalid parameters return 422.
+
+One background worker runs with the local FastAPI process. Native text and English OCR are stored locally in SQLite. Deleting a book also removes pending work, extracted text and failure records.
+
 ## Antigravity integration
 
 Use relative URLs from the same origin. A local development proxy can forward `/api` to FastAPI while preserving the browser's Host and Origin. Accepted hosts are `127.0.0.1` and `localhost`. A mismatched Origin returns 403. This is a local single-user study tool without login.

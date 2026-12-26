@@ -7,7 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from backend.ingestion.pdf import PDFReader
+from backend.ingestion.pdf import PDFReader, reader_lock
+from backend.storage import pages
 from backend.library import (
     MAX_FILE_BYTES,
     MAX_FILES,
@@ -49,6 +50,7 @@ class BookStore:
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database, timeout=30)
+        db.execute('PRAGMA foreign_keys=ON')
         db.row_factory = sqlite3.Row
         return db
 
@@ -57,6 +59,10 @@ class BookStore:
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(SCHEMA)
+            db.execute(pages.SCHEMA)
+            db.execute("CREATE INDEX IF NOT EXISTS pending_pages ON pages(status) WHERE status='pending'")
+            for row in db.execute('SELECT id,page_count FROM books WHERE NOT EXISTS (SELECT 1 FROM pages WHERE book_id=books.id)'):
+                pages.enqueue(db, *row)
             self._recover(db)
 
     def _path(self, book_id: UUID) -> Path:
@@ -117,6 +123,7 @@ class BookStore:
                 )
                 if result.rowcount == 0:
                     raise DuplicateBook(f"File {index} is a duplicate. No files added.")
+                pages.enqueue(db, str(book.id), book.page_count)
                 books.append(book)
         return books
 
@@ -141,4 +148,5 @@ class BookStore:
             path = self._path(book_id)
             if path.exists():
                 # Keep the file recoverable until the catalog deletion commits.
-                path.rename(path.with_suffix(".removing"))
+                with reader_lock:
+                    path.rename(path.with_suffix(".removing"))
