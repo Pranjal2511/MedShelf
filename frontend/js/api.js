@@ -154,3 +154,90 @@ export async function deleteBook(bookId) {
 
   throw await parseErrorResponse(response);
 }
+
+/**
+ * Fetch Phase 2 processing status for a single book.
+ * @param {string} bookId
+ * @returns {Promise<{status:string, percentage:number, total_pages:number, completed_pages:number, failed_pages:Array<{number:number, error:string}>}>}
+ */
+export async function getBookProcessing(bookId) {
+  const url = `${BOOKS_URL}/${encodeURIComponent(bookId)}/processing`;
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(0, "Unable to fetch extraction status from the local server.");
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  return response.json();
+}
+
+/**
+ * Retry failed pages for a book. Omit pageNumber to retry all failed pages.
+ * @param {string} bookId
+ * @param {number|null} [pageNumber]
+ * @returns {Promise<{queued_pages:number}>}
+ */
+export async function retryBookPages(bookId, pageNumber = null) {
+  let url = `${BOOKS_URL}/${encodeURIComponent(bookId)}/retry`;
+  if (pageNumber !== null && pageNumber !== undefined) {
+    url += `?page_number=${encodeURIComponent(String(pageNumber))}`;
+  }
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    });
+  } catch {
+    throw new ApiError(0, "Unable to reach the server to retry failed pages.");
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  return response.json();
+}
+
+/**
+ * Search extracted text across completed pages (literal, case-insensitive substring).
+ * @param {string} query
+ * @param {object} [options]
+ * @param {number} [options.limit=25]
+ * @param {number} [options.offset=0]
+ * @returns {Promise<Array<{book_id:string, book_name:string, page_number:number, snippet:string}>>}
+ */
+export async function searchExtractedText(query, { limit = 25, offset = 0 } = {}) {
+  const params = new URLSearchParams({
+    q: query,
+    limit: String(limit),
+    offset: String(offset),
+  });
+  let response;
+  try {
+    response = await fetch(`/api/search?${params.toString()}`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(0, "Cannot reach the MedShelf server for search.");
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
+  const data = await response.json();
+  if (!Array.isArray(data)) {
+    throw new ApiError(500, "Unexpected response format from /api/search.");
+  }
+  return data;
+}

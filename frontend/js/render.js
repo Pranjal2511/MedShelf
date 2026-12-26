@@ -84,10 +84,76 @@ function displayOrDefault(value) {
   return String(value);
 }
 
+const STATUS_META = {
+  queued: { label: "Queued", badgeClass: "proc-badge proc-badge-queued", fillClass: "progress-fill", pulse: false },
+  processing: { label: "Processing · OCR", badgeClass: "proc-badge proc-badge-processing", fillClass: "progress-fill", pulse: true },
+  completed: { label: "Completed", badgeClass: "proc-badge proc-badge-completed", fillClass: "progress-fill is-completed", pulse: false },
+  completed_with_errors: { label: "Failed pages", badgeClass: "proc-badge proc-badge-error", fillClass: "progress-fill is-error", pulse: false },
+};
+
+export function getStatusMeta(status) {
+  return STATUS_META[status] || STATUS_META.queued;
+}
+
+function buildProcessingStrip(book, proc, handlers) {
+  const wrap = el("div", { className: "proc-strip" });
+  if (!proc) {
+    wrap.appendChild(
+      el("div", { className: "proc-strip-bottom" }, [
+        el("span", { textContent: "Checking extraction status..." }),
+      ])
+    );
+    return wrap;
+  }
+
+  const meta = getStatusMeta(proc.status);
+  const pct = Math.max(0, Math.min(100, Math.round(proc.percentage ?? 0)));
+  const failedCount = Array.isArray(proc.failed_pages) ? proc.failed_pages.length : 0;
+
+  const badgeChildren = [];
+  if (meta.pulse) {
+    badgeChildren.push(el("span", { className: "pulse-dot", "aria-hidden": "true" }));
+  }
+  badgeChildren.push(el("span", { textContent: failedCount > 0 && proc.status === "completed_with_errors" ? `${failedCount} failed` : meta.label }));
+
+  const fill = el("div", { className: meta.fillClass });
+  fill.style.width = `${pct}%`;
+
+  const track = el("div", {
+    className: "progress-track",
+    role: "progressbar",
+    "aria-valuemin": "0",
+    "aria-valuemax": "100",
+    "aria-valuenow": String(pct),
+    "aria-label": `Extraction progress for ${book.name}`,
+  }, [fill]);
+
+  const countsText = `${(proc.completed_pages ?? 0).toLocaleString()} / ${(proc.total_pages ?? book.page_count).toLocaleString()} extracted`;
+  const detailsBtn = el("button", {
+    type: "button",
+    className: failedCount > 0 ? "proc-link-btn is-warn" : "proc-link-btn",
+    textContent: failedCount > 0 ? "Retry / details" : "Details",
+  });
+  detailsBtn.addEventListener("click", () => handlers.onProcessingDetails(book, detailsBtn));
+
+  wrap.append(
+    el("div", { className: "proc-strip-top" }, [
+      el("span", { className: meta.badgeClass }, badgeChildren),
+      el("span", { className: "proc-percent", textContent: `${pct}%` }),
+    ]),
+    track,
+    el("div", { className: "proc-strip-bottom" }, [
+      el("span", { textContent: countsText }),
+      detailsBtn,
+    ])
+  );
+  return wrap;
+}
+
 /**
  * Render Grid View book cover cards.
  */
-export function renderBooksGrid(container, books, handlers) {
+export function renderBooksGrid(container, books, processingById, handlers) {
   container.replaceChildren();
   const fragment = document.createDocumentFragment();
 
@@ -96,6 +162,7 @@ export function renderBooksGrid(container, books, handlers) {
     const pdfUrl = getBookPdfUrl(book.id);
     const shortHash = book.sha256 ? book.sha256.slice(0, 12) : "—";
     const pagesLabel = book.page_count === 1 ? "1 page" : `${book.page_count.toLocaleString()} pages`;
+    const proc = processingById?.[book.id] || null;
 
     const cover = el("div", { className: `book-cover book-cover-theme-${themeIdx}` }, [
       el("div", { className: "book-cover-top" }, [
@@ -130,6 +197,7 @@ export function renderBooksGrid(container, books, handlers) {
 
     const body = el("div", { className: "book-body" }, [
       el("p", { className: "book-filename", textContent: book.name, title: book.name }),
+      buildProcessingStrip(book, proc, handlers),
       metaGrid,
       el("p", { className: "book-hash", textContent: `SHA-256: ${shortHash}...`, title: book.sha256 || "" }),
     ]);
@@ -182,13 +250,46 @@ export function renderBooksGrid(container, books, handlers) {
 /**
  * Render List View table rows.
  */
-export function renderBooksList(tbody, books, handlers) {
+export function renderBooksList(tbody, books, processingById, handlers) {
   tbody.replaceChildren();
   const fragment = document.createDocumentFragment();
 
   for (const book of books) {
     const pdfUrl = getBookPdfUrl(book.id);
     const shortHash = book.sha256 ? book.sha256.slice(0, 12) : "—";
+    const proc = processingById?.[book.id] || null;
+
+    const procCell = el("div", { className: "table-proc-cell" });
+    if (!proc) {
+      procCell.appendChild(el("span", { className: "book-hash", textContent: "Checking..." }));
+    } else {
+      const meta = getStatusMeta(proc.status);
+      const pct = Math.max(0, Math.min(100, Math.round(proc.percentage ?? 0)));
+      const failedCount = Array.isArray(proc.failed_pages) ? proc.failed_pages.length : 0;
+      const badgeChildren = [];
+      if (meta.pulse) badgeChildren.push(el("span", { className: "pulse-dot", "aria-hidden": "true" }));
+      badgeChildren.push(
+        el("span", {
+          textContent: failedCount > 0 && proc.status === "completed_with_errors" ? `${failedCount} failed` : meta.label,
+        })
+      );
+      const fill = el("div", { className: meta.fillClass });
+      fill.style.width = `${pct}%`;
+      const detailsBtn = el("button", {
+        type: "button",
+        className: failedCount > 0 ? "proc-link-btn is-warn" : "proc-link-btn",
+        textContent: `${proc.completed_pages}/${proc.total_pages} · ${failedCount > 0 ? "Retry" : "Details"}`,
+      });
+      detailsBtn.addEventListener("click", () => handlers.onProcessingDetails(book, detailsBtn));
+      procCell.append(
+        el("div", { className: "proc-strip-top" }, [
+          el("span", { className: meta.badgeClass }, badgeChildren),
+          el("span", { className: "proc-percent", textContent: `${pct}%` }),
+        ]),
+        el("div", { className: "progress-track" }, [fill]),
+        detailsBtn
+      );
+    }
 
     const previewBtn = el(
       "button",
@@ -233,6 +334,7 @@ export function renderBooksList(tbody, books, handlers) {
           el("span", { className: "book-hash", textContent: `SHA-256: ${shortHash}...`, title: book.sha256 || "" }),
         ]),
       ]),
+      el("td", {}, [procCell]),
       el("td", { textContent: displayOrDefault(book.edition) }),
       el("td", { textContent: displayOrDefault(book.year) }),
       el("td", { textContent: book.page_count.toLocaleString() }),
@@ -247,6 +349,119 @@ export function renderBooksList(tbody, books, handlers) {
   }
 
   tbody.appendChild(fragment);
+}
+
+/**
+ * Safely build a highlighted snippet using text nodes and <mark> elements.
+ */
+function buildHighlightedSnippet(text, query) {
+  const container = el("p", { className: "search-snippet" });
+  const raw = String(text || "");
+  const needle = String(query || "").trim();
+  if (!needle) {
+    container.textContent = raw;
+    return container;
+  }
+
+  const lowerRaw = raw.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  let cursor = 0;
+  let matchIdx = lowerRaw.indexOf(lowerNeedle, cursor);
+
+  while (matchIdx !== -1) {
+    if (matchIdx > cursor) {
+      container.appendChild(document.createTextNode(raw.slice(cursor, matchIdx)));
+    }
+    container.appendChild(el("mark", { textContent: raw.slice(matchIdx, matchIdx + needle.length) }));
+    cursor = matchIdx + needle.length;
+    matchIdx = lowerRaw.indexOf(lowerNeedle, cursor);
+  }
+
+  if (cursor < raw.length) {
+    container.appendChild(document.createTextNode(raw.slice(cursor)));
+  }
+  return container;
+}
+
+/**
+ * Render keyword search results from GET /api/search.
+ */
+export function renderSearchResults(listEl, results, query, onPreviewPage) {
+  listEl.replaceChildren();
+  const fragment = document.createDocumentFragment();
+
+  for (const hit of results) {
+    const pageUrl = `${getBookPdfUrl(hit.book_id)}#page=${encodeURIComponent(String(hit.page_number))}`;
+
+    const previewBtn = el(
+      "button",
+      {
+        type: "button",
+        className: "btn btn-sm btn-secondary",
+        "aria-label": `Preview ${hit.book_name} page ${hit.page_number}`,
+      },
+      [createIcon(EYE_ICON, 14), el("span", { textContent: `Open p. ${hit.page_number}` })]
+    );
+    previewBtn.addEventListener("click", () => onPreviewPage(hit, previewBtn));
+
+    const openLink = el(
+      "a",
+      {
+        href: pageUrl,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        className: "icon-btn",
+        title: `Open ${hit.book_name} at page ${hit.page_number} in new tab`,
+        "aria-label": `Open ${hit.book_name} at page ${hit.page_number} in new tab`,
+      },
+      [createIcon(EXTERNAL_ICON, 15)]
+    );
+
+    const card = el("li", { className: "search-result-card" }, [
+      el("div", { className: "search-result-header" }, [
+        el("div", { className: "search-result-title" }, [
+          el("span", { className: "search-result-book", textContent: hit.book_name }),
+          el("span", { className: "page-ref-badge", textContent: `Page ${hit.page_number}` }),
+        ]),
+        el("div", { className: "search-result-actions" }, [previewBtn, openLink]),
+      ]),
+      buildHighlightedSnippet(hit.snippet, query),
+    ]);
+
+    fragment.appendChild(card);
+  }
+
+  listEl.appendChild(fragment);
+}
+
+/**
+ * Render failed pages list inside the Processing Details modal.
+ */
+export function renderFailedPages(listEl, failedPages, disabled, onRetryOne) {
+  listEl.replaceChildren();
+  const fragment = document.createDocumentFragment();
+
+  for (const fp of failedPages) {
+    const retryBtn = el("button", {
+      type: "button",
+      className: "btn btn-sm btn-secondary",
+      textContent: `Retry p. ${fp.number}`,
+      disabled,
+    });
+    retryBtn.addEventListener("click", () => onRetryOne(fp.number));
+
+    fragment.appendChild(
+      el("li", { className: "failed-page-item" }, [
+        el("div", { className: "failed-page-info" }, [
+          el("p", { className: "failed-page-title", textContent: `Page ${fp.number}` }),
+          el("p", { className: "failed-page-error", textContent: fp.error || "Extraction failed." }),
+        ]),
+        retryBtn,
+      ])
+    );
+  }
+
+  listEl.appendChild(fragment);
 }
 
 /**

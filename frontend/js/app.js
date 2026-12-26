@@ -2,9 +2,24 @@
  * MedShelf Phase 1 — Main Application Controller
  */
 
-import { deleteBook, getBookPdfUrl, listBooks, uploadBooks } from "./api.js";
+import {
+  deleteBook,
+  getBookPdfUrl,
+  getBookProcessing,
+  listBooks,
+  retryBookPages,
+  searchExtractedText,
+  uploadBooks,
+} from "./api.js";
 import { computeSha256, evaluateQueue, formatBytes } from "./hash.js";
-import { renderBooksGrid, renderBooksList, renderUploadQueue } from "./render.js";
+import {
+  getStatusMeta,
+  renderBooksGrid,
+  renderBooksList,
+  renderFailedPages,
+  renderSearchResults,
+  renderUploadQueue,
+} from "./render.js";
 import {
   getFilteredBooks,
   saveSidebarCollapsed,
@@ -37,6 +52,40 @@ const dom = {
   statBooks: document.getElementById("stat-books"),
   statPages: document.getElementById("stat-pages"),
   statSize: document.getElementById("stat-size"),
+  statExtracted: document.getElementById("stat-extracted"),
+  livePollingPill: document.getElementById("live-polling-pill"),
+  navTextSearch: document.getElementById("nav-text-search"),
+
+  textSearchForm: document.getElementById("text-search-form"),
+  textSearchInput: document.getElementById("text-search-input"),
+  textSearchSubmitBtn: document.getElementById("text-search-submit-btn"),
+  textSearchSubmitLabel: document.getElementById("text-search-submit-label"),
+  textSearchClearBtn: document.getElementById("text-search-clear-btn"),
+  textSearchError: document.getElementById("text-search-error"),
+  textSearchErrorMessage: document.getElementById("text-search-error-message"),
+  textSearchMeta: document.getElementById("text-search-meta"),
+  textSearchResults: document.getElementById("text-search-results"),
+  textSearchFooter: document.getElementById("text-search-footer"),
+  textSearchMoreBtn: document.getElementById("text-search-more-btn"),
+
+  processingModal: document.getElementById("processing-modal"),
+  processingModalTitle: document.getElementById("processing-modal-title"),
+  processingModalMeta: document.getElementById("processing-modal-meta"),
+  processingCloseBtn: document.getElementById("processing-close-btn"),
+  processingDoneBtn: document.getElementById("processing-done-btn"),
+  processingRefreshBtn: document.getElementById("processing-refresh-btn"),
+  processingModalBadge: document.getElementById("processing-modal-badge"),
+  processingModalPercent: document.getElementById("processing-modal-percent"),
+  processingModalProgressTrack: document.getElementById("processing-modal-progress-track"),
+  processingModalProgressFill: document.getElementById("processing-modal-progress-fill"),
+  processingModalCounts: document.getElementById("processing-modal-counts"),
+  processingOcrNote: document.getElementById("processing-ocr-note"),
+  processingOcrNoteText: document.getElementById("processing-ocr-note-text"),
+  processingModalError: document.getElementById("processing-modal-error"),
+  processingModalErrorMessage: document.getElementById("processing-modal-error-message"),
+  failedPagesSection: document.getElementById("failed-pages-section"),
+  retryAllPagesBtn: document.getElementById("retry-all-pages-btn"),
+  failedPagesList: document.getElementById("failed-pages-list"),
 
   uploadSection: document.getElementById("upload-section"),
   dropzone: document.getElementById("dropzone"),
@@ -89,6 +138,8 @@ const dom = {
 };
 
 let queueItemCounter = 0;
+let pollTimerId = null;
+const POLL_INTERVAL_MS = 2500;
 
 function announce(message) {
   dom.srAnnouncer.textContent = "";
@@ -161,15 +212,32 @@ function renderStats() {
     dom.statBooks.textContent = "—";
     dom.statPages.textContent = "—";
     dom.statSize.textContent = "—";
+    dom.statExtracted.textContent = "—";
     return;
   }
   const totalBooks = state.books.length;
   const totalPages = state.books.reduce((sum, b) => sum + (b.page_count || 0), 0);
   const totalBytes = state.books.reduce((sum, b) => sum + (b.size_bytes || 0), 0);
 
+  let extractedPages = 0;
+  let hasProcessingData = false;
+  for (const book of state.books) {
+    const proc = state.processingById[book.id];
+    if (proc) {
+      hasProcessingData = true;
+      extractedPages += proc.completed_pages || 0;
+    }
+  }
+
   dom.statBooks.textContent = totalBooks.toLocaleString();
   dom.statPages.textContent = totalPages.toLocaleString();
   dom.statSize.textContent = formatBytes(totalBytes);
+  dom.statExtracted.textContent =
+    totalBooks === 0
+      ? "0"
+      : hasProcessingData
+        ? `${extractedPages.toLocaleString()} / ${totalPages.toLocaleString()}`
+        : "—";
   dom.sidebarBookCount.textContent = String(totalBooks);
 }
 
@@ -222,17 +290,84 @@ function renderLibrary() {
   const handlers = {
     onPreview: openPreviewModal,
     onDelete: openDeleteModal,
+    onProcessingDetails: openProcessingModal,
   };
 
   if (state.viewMode === "grid") {
     dom.booksGrid.hidden = false;
     dom.booksListWrap.hidden = true;
-    renderBooksGrid(dom.booksGrid, filtered, handlers);
+    renderBooksGrid(dom.booksGrid, filtered, state.processingById, handlers);
   } else {
     dom.booksGrid.hidden = true;
     dom.booksListWrap.hidden = false;
-    renderBooksList(dom.booksListBody, filtered, handlers);
+    renderBooksList(dom.booksListBody, filtered, state.processingById, handlers);
   }
+}
+
+/* Phase 2: Processing Status Polling */
+function hasActiveProcessing() {
+  return state.books.some((book) => {
+    const proc = state.processingById[book.id];
+    return !proc || proc.status === "queued" || proc.status === "processing";
+  });
+}
+
+function stopPolling() {
+  if (pollTimerId !== null) {
+    window.clearTimeout(pollTimerId);
+    pollTimerId = null;
+  }
+  dom.livePollingPill.hidden = true;
+}
+
+function scheduleNextPoll() {
+  stopPolling();
+  if (state.books.length === 0 || !hasActiveProcessing()) {
+    return;
+  }
+  dom.livePollingPill.hidden = false;
+  pollTimerId = window.setTimeout(() => {
+    refreshAllProcessing();
+  }, POLL_INTERVAL_MS);
+}
+
+async function refreshAllProcessing() {
+  if (state.books.length === 0) {
+    stopPolling();
+    return;
+  }
+
+  let catalogChanged = false;
+  const currentIds = new Set(state.books.map((b) => b.id));
+  for (const existingId of Object.keys(state.processingById)) {
+    if (!currentIds.has(existingId)) {
+      delete state.processingById[existingId];
+    }
+  }
+
+  await Promise.all(
+    state.books.map(async (book) => {
+      try {
+        const proc = await getBookProcessing(book.id);
+        state.processingById[book.id] = proc;
+      } catch (err) {
+        if (err.status === 404) {
+          catalogChanged = true;
+        }
+      }
+    })
+  );
+
+  if (catalogChanged) {
+    await loadBooks({ silent: true });
+    return;
+  }
+
+  renderLibrary();
+  if (state.activeProcessingBook && !dom.processingModal.hidden) {
+    renderProcessingModal();
+  }
+  scheduleNextPoll();
 }
 
 /* API: Load Books */
@@ -254,6 +389,12 @@ async function loadBooks({ silent = false } = {}) {
     state.loading = false;
     dom.refreshBtn.disabled = false;
     renderLibrary();
+  }
+
+  if (!state.loadError) {
+    await refreshAllProcessing();
+  } else {
+    stopPolling();
   }
 }
 
@@ -387,14 +528,15 @@ async function handleUploadSubmit() {
 }
 
 /* Preview Modal */
-function openPreviewModal(book, triggerEl) {
+function openPreviewModal(book, triggerEl, pageNumber = null) {
   state.lastFocusedElement = triggerEl || document.activeElement;
-  const pdfUrl = getBookPdfUrl(book.id);
+  const baseUrl = getBookPdfUrl(book.id);
+  const pdfUrl = pageNumber ? `${baseUrl}#page=${encodeURIComponent(String(pageNumber))}` : baseUrl;
 
-  dom.previewTitle.textContent = book.name;
-  dom.previewMeta.textContent = `${book.page_count.toLocaleString()} pages · ${formatBytes(
-    book.size_bytes
-  )} · Edition: ${book.edition || "Not provided"} · Year: ${
+  dom.previewTitle.textContent = pageNumber ? `${book.name} — Page ${pageNumber}` : book.name;
+  dom.previewMeta.textContent = `${book.page_count ? book.page_count.toLocaleString() + " pages · " : ""}${
+    book.size_bytes ? formatBytes(book.size_bytes) + " · " : ""
+  }Edition: ${book.edition || "Not provided"} · Year: ${
     book.year !== null && book.year !== undefined ? book.year : "Not provided"
   }`;
   dom.previewOpenTab.setAttribute("href", pdfUrl);
@@ -402,6 +544,218 @@ function openPreviewModal(book, triggerEl) {
   dom.previewModal.hidden = false;
   dom.previewCloseBtn.focus();
   document.body.style.overflow = "hidden";
+}
+
+function openPreviewFromSearchHit(hit, triggerEl) {
+  const matchedBook = state.books.find((b) => b.id === hit.book_id) || {
+    id: hit.book_id,
+    name: hit.book_name,
+    page_count: 0,
+    size_bytes: 0,
+    edition: null,
+    year: null,
+  };
+  openPreviewModal(matchedBook, triggerEl, hit.page_number);
+}
+
+/* Processing Details & Retry Modal (Phase 2) */
+function renderProcessingModal() {
+  const book = state.activeProcessingBook;
+  if (!book) return;
+  const proc = state.processingById[book.id];
+
+  dom.processingModalTitle.textContent = book.name;
+  dom.processingModalMeta.textContent = `${book.page_count.toLocaleString()} total pages · ${formatBytes(book.size_bytes)}`;
+
+  if (!proc) {
+    dom.processingModalBadge.className = "proc-badge proc-badge-queued";
+    dom.processingModalBadge.textContent = "Loading...";
+    dom.processingModalPercent.textContent = "—";
+    dom.processingModalProgressFill.style.width = "0%";
+    dom.processingModalCounts.textContent = "Fetching current extraction status...";
+    dom.processingOcrNote.hidden = true;
+    dom.failedPagesSection.hidden = true;
+    return;
+  }
+
+  const meta = getStatusMeta(proc.status);
+  const pct = Math.max(0, Math.min(100, Math.round(proc.percentage ?? 0)));
+  const failedPages = Array.isArray(proc.failed_pages) ? proc.failed_pages : [];
+
+  dom.processingModalBadge.className = meta.badgeClass;
+  dom.processingModalBadge.textContent = meta.label;
+  dom.processingModalPercent.textContent = `${pct}%`;
+  dom.processingModalProgressTrack.setAttribute("aria-valuenow", String(pct));
+  dom.processingModalProgressFill.className = meta.fillClass;
+  dom.processingModalProgressFill.style.width = `${pct}%`;
+  dom.processingModalCounts.textContent = `${(proc.completed_pages ?? 0).toLocaleString()} extracted · ${failedPages.length} failed · ${(proc.total_pages ?? book.page_count).toLocaleString()} total pages`;
+
+  if (proc.status === "processing") {
+    dom.processingOcrNote.hidden = false;
+    dom.processingOcrNoteText.textContent =
+      "Background worker is extracting native text and running English OCR on scanned pages. Status refreshes automatically.";
+  } else if (proc.status === "queued") {
+    dom.processingOcrNote.hidden = false;
+    dom.processingOcrNoteText.textContent =
+      "This book is queued for background text extraction and OCR. Status refreshes automatically.";
+  } else {
+    dom.processingOcrNote.hidden = true;
+  }
+
+  dom.failedPagesSection.hidden = failedPages.length === 0;
+  dom.retryAllPagesBtn.disabled = state.retrying;
+  if (failedPages.length > 0) {
+    renderFailedPages(dom.failedPagesList, failedPages, state.retrying, (pageNumber) => {
+      handleRetryPages(book.id, pageNumber);
+    });
+  }
+}
+
+async function openProcessingModal(book, triggerEl) {
+  state.lastFocusedElement = triggerEl || document.activeElement;
+  state.activeProcessingBook = book;
+  dom.processingModalError.hidden = true;
+  dom.processingModal.hidden = false;
+  renderProcessingModal();
+  dom.processingCloseBtn.focus();
+  document.body.style.overflow = "hidden";
+
+  try {
+    state.processingById[book.id] = await getBookProcessing(book.id);
+    renderProcessingModal();
+    renderLibrary();
+  } catch (err) {
+    dom.processingModalError.hidden = false;
+    dom.processingModalErrorMessage.textContent = err.message;
+  }
+}
+
+function closeProcessingModal() {
+  if (dom.processingModal.hidden) return;
+  dom.processingModal.hidden = true;
+  state.activeProcessingBook = null;
+  document.body.style.overflow = "";
+  state.lastFocusedElement?.focus?.();
+  state.lastFocusedElement = null;
+}
+
+async function handleRetryPages(bookId, pageNumber = null) {
+  if (state.retrying) return;
+  state.retrying = true;
+  dom.processingModalError.hidden = true;
+  renderProcessingModal();
+
+  try {
+    const result = await retryBookPages(bookId, pageNumber);
+    const queued = result?.queued_pages ?? 0;
+    if (queued > 0) {
+      showToast(
+        pageNumber !== null
+          ? `Queued page ${pageNumber} for retry.`
+          : `Queued ${queued} failed ${queued === 1 ? "page" : "pages"} for retry.`,
+        "success"
+      );
+    } else {
+      showToast("No matching failed pages were queued for retry.", "warning");
+    }
+    state.processingById[bookId] = await getBookProcessing(bookId);
+    renderLibrary();
+    scheduleNextPoll();
+  } catch (err) {
+    dom.processingModalError.hidden = false;
+    dom.processingModalErrorMessage.textContent = err.message;
+  } finally {
+    state.retrying = false;
+    renderProcessingModal();
+  }
+}
+
+/* Keyword Search Across Extracted Pages (Phase 2) */
+function renderTextSearchUI() {
+  const s = state.search;
+  const spinner = dom.textSearchSubmitBtn.querySelector(".btn-spinner");
+  spinner.hidden = !s.loading;
+  dom.textSearchSubmitBtn.disabled = s.loading;
+  dom.textSearchSubmitLabel.textContent = s.loading ? "Searching..." : "Search Text";
+  dom.textSearchClearBtn.hidden = !s.hasSearched && !dom.textSearchInput.value.trim();
+
+  dom.textSearchError.hidden = !s.error;
+  if (s.error) {
+    dom.textSearchErrorMessage.textContent = s.error.message;
+  }
+
+  if (!s.hasSearched) {
+    dom.textSearchMeta.hidden = true;
+    dom.textSearchResults.hidden = true;
+    dom.textSearchFooter.hidden = true;
+    return;
+  }
+
+  dom.textSearchMeta.hidden = false;
+  if (s.results.length === 0) {
+    dom.textSearchMeta.textContent = `No extracted pages matched "${s.query}". Only completed pages are searchable.`;
+    dom.textSearchResults.hidden = true;
+    dom.textSearchFooter.hidden = true;
+    return;
+  }
+
+  dom.textSearchMeta.textContent = `Showing ${s.results.length} matching ${
+    s.results.length === 1 ? "page" : "pages"
+  } for "${s.query}".`;
+  dom.textSearchResults.hidden = false;
+  renderSearchResults(dom.textSearchResults, s.results, s.query, openPreviewFromSearchHit);
+  dom.textSearchFooter.hidden = !s.hasMore;
+  dom.textSearchMoreBtn.disabled = s.loading;
+}
+
+async function runTextSearch({ append = false } = {}) {
+  const query = append ? state.search.query : dom.textSearchInput.value.trim();
+  if (!query) {
+    state.search.error = { message: "Enter 1–200 characters to search extracted text." };
+    renderTextSearchUI();
+    dom.textSearchInput.focus();
+    return;
+  }
+  if (query.length > 200) {
+    state.search.error = { message: "Search query cannot exceed 200 characters." };
+    renderTextSearchUI();
+    return;
+  }
+
+  const nextOffset = append ? state.search.offset + state.search.limit : 0;
+  state.search.loading = true;
+  state.search.error = null;
+  state.search.query = query;
+  renderTextSearchUI();
+
+  try {
+    const batch = await searchExtractedText(query, {
+      limit: state.search.limit,
+      offset: nextOffset,
+    });
+    state.search.results = append ? [...state.search.results, ...batch] : batch;
+    state.search.offset = nextOffset;
+    state.search.hasMore = batch.length === state.search.limit;
+    state.search.hasSearched = true;
+    announce(`Found ${state.search.results.length} matching pages.`);
+  } catch (err) {
+    state.search.error = err;
+  } finally {
+    state.search.loading = false;
+    renderTextSearchUI();
+  }
+}
+
+function clearTextSearch() {
+  state.search.query = "";
+  state.search.results = [];
+  state.search.error = null;
+  state.search.hasSearched = false;
+  state.search.offset = 0;
+  state.search.hasMore = false;
+  dom.textSearchInput.value = "";
+  renderTextSearchUI();
+  dom.textSearchInput.focus();
 }
 
 function closePreviewModal() {
@@ -495,7 +849,50 @@ function bindEvents() {
   });
   dom.sidebarBackdrop.addEventListener("click", () => setMobileMenu(false));
   dom.navUpload.addEventListener("click", () => setMobileMenu(false));
+  dom.navTextSearch.addEventListener("click", () => setMobileMenu(false));
   document.getElementById("nav-library").addEventListener("click", () => setMobileMenu(false));
+
+  // Keyword Search (Phase 2)
+  dom.textSearchForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    runTextSearch({ append: false });
+  });
+  dom.textSearchClearBtn.addEventListener("click", clearTextSearch);
+  dom.textSearchMoreBtn.addEventListener("click", () => runTextSearch({ append: true }));
+  dom.textSearchInput.addEventListener("input", () => {
+    if (!state.search.hasSearched) {
+      dom.textSearchClearBtn.hidden = !dom.textSearchInput.value.trim();
+    }
+  });
+
+  // Processing Modal (Phase 2)
+  dom.processingCloseBtn.addEventListener("click", closeProcessingModal);
+  dom.processingDoneBtn.addEventListener("click", closeProcessingModal);
+  dom.processingModal.addEventListener("click", (event) => {
+    if (event.target === dom.processingModal) closeProcessingModal();
+  });
+  dom.processingRefreshBtn.addEventListener("click", async () => {
+    if (!state.activeProcessingBook) return;
+    dom.processingRefreshBtn.disabled = true;
+    try {
+      state.processingById[state.activeProcessingBook.id] = await getBookProcessing(
+        state.activeProcessingBook.id
+      );
+      renderProcessingModal();
+      renderLibrary();
+      scheduleNextPoll();
+    } catch (err) {
+      dom.processingModalError.hidden = false;
+      dom.processingModalErrorMessage.textContent = err.message;
+    } finally {
+      dom.processingRefreshBtn.disabled = false;
+    }
+  });
+  dom.retryAllPagesBtn.addEventListener("click", () => {
+    if (state.activeProcessingBook) {
+      handleRetryPages(state.activeProcessingBook.id, null);
+    }
+  });
 
   // Header & Empty Actions
   dom.refreshBtn.addEventListener("click", () => loadBooks());
@@ -582,6 +979,8 @@ function bindEvents() {
     if (event.key === "Escape") {
       if (!dom.previewModal.hidden) {
         closePreviewModal();
+      } else if (!dom.processingModal.hidden) {
+        closeProcessingModal();
       } else if (!dom.deleteModal.hidden) {
         closeDeleteModal();
       } else if (dom.appShell.classList.contains("is-mobile-menu-open")) {

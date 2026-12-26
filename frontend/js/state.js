@@ -40,6 +40,20 @@ export const state = {
   pendingDeleteBook: null,
   deleting: false,
   lastFocusedElement: null,
+  // Phase 2 state
+  processingById: {},
+  activeProcessingBook: null,
+  retrying: false,
+  search: {
+    query: "",
+    results: [],
+    loading: false,
+    error: null,
+    hasSearched: false,
+    offset: 0,
+    limit: 25,
+    hasMore: false,
+  },
 };
 
 export function saveTheme(theme) {
