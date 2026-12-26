@@ -7,7 +7,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend.api.books import book_routes
@@ -61,6 +62,14 @@ def create_app(
         return JSONResponse({"detail": "Library storage is unavailable."}, status_code=503)
 
     app.include_router(book_routes(store), responses={503: {"description": "Storage unavailable"}})
+    frontend = Path(__file__).resolve().parents[1] / "frontend"
+
+    @app.get("/", include_in_schema=False)
+    def library_page() -> FileResponse:
+        return FileResponse(frontend / "index.html")
+
+    for directory in ("css", "js"):
+        app.mount(f"/{directory}", StaticFiles(directory=frontend / directory), name=directory)
     return app
 
 

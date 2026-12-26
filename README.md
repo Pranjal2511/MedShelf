@@ -53,3 +53,5 @@ See [requirements](docs/SRS.md), [tasks](TASKS.md) and [verification history](PR
 ## D drive checkout
 
 Double-click Start-MedShelf.cmd to run the server. Use git status in this folder. The original seven-page SRS is in docs/MedShelf-SRS.pdf. The original medical books are in D:\books.
+
+Open [MedShelf](http://127.0.0.1:8000/) after starting the server to use the library interface.

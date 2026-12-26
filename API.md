@@ -63,3 +63,5 @@ const addedBooks = await response.json()
 | 503 | Storage unavailable | Check access, file locks and disk space. Reload the catalog before retrying. |
 
 Application errors usually return a JSON `detail` string. FastAPI validation errors use a `detail` array. Some HTTP limits return plain text. Check the status first and handle either response type.
+
+The local browser interface is served at `/`. Stylesheets and JavaScript modules are served at `/css/` and `/js/`.

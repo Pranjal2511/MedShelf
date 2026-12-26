@@ -12,3 +12,5 @@
 - [x] Tag the passing revision locally as `phase-1`.
 
 Frontend implementation is assigned to Antigravity. Phase 2 has not started and requires Pranjal's explicit approval.
+
+- [x] Serve the existing Phase 1 frontend from FastAPI.

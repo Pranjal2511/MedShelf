@@ -53,3 +53,6 @@ Windows blocked both a Git directory and a Git link under OneDrive. Local Git me
 ## D drive checkout
 
 D:\MedShelf has a standard local Git checkout and stores library files in its ignored data directory. Start-MedShelf.cmd uses the existing Python 3.12 environment. The original Phase 1 tag is preserved.
+
+Integrated the existing Phase 1 frontend with the local FastAPI server.
+Full suite passed (36 tests). Headless Chrome loaded the root page, all nine CSS/JS assets and /api/books with HTTP 200 and rendered a synthetic catalog entry. The optional browser favicon request returned 404.
