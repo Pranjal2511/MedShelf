@@ -1,0 +1,31 @@
+# Private inputs, runtime data and backups
+*.[pP][dD][fF]
+/data/
+/books/
+/uploads/
+/backups/
+*.db
+*.db-*
+*.sqlite*
+*.zip
+*.bak
+
+# Local settings and credentials
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*credentials*.json
+*secrets*.json
+
+# Python and local tools
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.log
+/tmp/
