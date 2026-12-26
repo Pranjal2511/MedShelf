@@ -30,7 +30,7 @@ For a fresh Python 3.12 environment, install `requirements-dev.txt` for developm
 
 ## Storage and restore
 
-- Default location is `%LOCALAPPDATA%\MedShelf`. The folder contains `library.sqlite3` and `books\<id>.pdf`. An absolute `MEDSHELF_DATA_DIR` set before starting the server overrides it. Use a dedicated private local directory.
+- Default location is `D:\MedShelf\data`. The folder contains `library.sqlite3` and `books\<id>.pdf`. An absolute `MEDSHELF_DATA_DIR` set before starting the server overrides it. Use a dedicated private local directory.
 - Backup ke liye pehle server band karein. Poora data folder ek encrypted local drive par copy karein. Catalog aur PDF copies saath rakhein.
 - Restore ke liye backup ko ek naye folder mein copy karein. PowerShell mein `$env:MEDSHELF_DATA_DIR` ko us folder ke full path par set karein. Server start karke listing aur kuch PDFs verify karein. Purana data tab tak sambhaal kar rakhein.
 - MedShelf does not encrypt backup media. Keep books, database files, backups and credentials outside the repository. Only use copies you have permission to use.
@@ -50,14 +50,6 @@ For a fresh Python 3.12 environment, install `requirements-dev.txt` for developm
 
 See [requirements](docs/SRS.md), [tasks](TASKS.md) and [verification history](PROGRESS.md).
 
-## Local Git on this Windows machine
+## D drive checkout
 
-Windows blocked a `.git` directory and link in the OneDrive workspace. The local repository in `%LOCALAPPDATA%\MedShelf-Dev\med.git` uses this project as its working tree. Plain `git status` and automatic editor detection are unavailable in this folder. Use the following commands on this machine.
-
-```powershell
-$repo = Join-Path $env:LOCALAPPDATA 'MedShelf-Dev\med.git'
-git --git-dir="$repo" status
-git --git-dir="$repo" show --stat phase-1
-```
-
-Git history is local to this computer. The library and Git metadata live in separate directories.
+Double-click Start-MedShelf.cmd to run the server. Use git status in this folder. The original seven-page SRS is in docs/MedShelf-SRS.pdf. The original medical books are in D:\books.

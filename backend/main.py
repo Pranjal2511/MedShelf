@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 def data_directory() -> Path:
     if configured := os.environ.get("MEDSHELF_DATA_DIR"):
         return Path(configured).expanduser().resolve()
-    return Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "MedShelf"
+    return Path(__file__).resolve().parents[1] / "data"
 
 
 def create_app(

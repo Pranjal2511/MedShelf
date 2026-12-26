@@ -49,3 +49,7 @@ The SRS specifies validation but leaves numeric limits open. This build uses 100
 Windows blocked both a Git directory and a Git link under OneDrive. Local Git metadata is in `%LOCALAPPDATA%\MedShelf-Dev\med.git` with this project as its working tree. Use the [README Git commands](README.md#local-git-on-this-windows-machine) to access the local `phase-1` tag. No remote or push is involved.
 
 **Phase 2 is on hold pending explicit approval.**
+
+## D drive checkout
+
+D:\MedShelf has a standard local Git checkout and stores library files in its ignored data directory. Start-MedShelf.cmd uses the existing Python 3.12 environment. The original Phase 1 tag is preserved.
